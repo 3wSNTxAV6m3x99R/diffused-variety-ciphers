@@ -1,65 +1,173 @@
-# SageMath 10.4 - Cryptanalytic F4 Gröbner Basis Scaling Benchmark
-# Aligned with Section 5.2 (Table 1) of "Diffused Non-Archimedean Variety Cryptosystems"
+# SageMath 10.4 - F4 Gröbner Basis State-Recovery Benchmark
+# Implements the base-p digit polynomial system of Proposition 5.2 (Table 1)
 import time
+import sys
+import io
+import re
 
-def run_variety_attack(n, L, p=5, m=4):
-    print(f"--- Launching Attack Scaling Vector on Target: n={n}, L={L}, p={p}, m={m} ---")
-    
-    # 1. Instantiate the multi-variable localized coordinate rings
-    # Active digits: lambda in {2, ..., L-1} for both w_0 and c => 2 * n * (L - 2) variables
-    active_layers = max(1, L - 2)
+def digit_add_carry_poly(a, b, c_in, p):
+    """Exact base-p carry polynomial over GF(p) via Lagrange interpolation."""
+    R = a.parent()
+    carry = R(0)
+    for va in range(p):
+        for vb in range(p):
+            for vc in range(p):
+                q = (va + vb + vc) // p
+                if q != 0:
+                    term = R(q)
+                    for x, vx in ((a, va), (b, vb), (c_in, vc)):
+                        for r in range(p):
+                            if r != vx:
+                                term *= (x - r) * pow(vx - r, -1, p)
+                    carry += term
+    return carry
+
+def add_digit_vecs(X, Y, p):
+    """Component-wise addition of length-L base-p digit vectors over GF(p)."""
+    L = len(X)
+    R = X[0].parent()
+    Z = [R(0)] * L
+    carry = R(0)
+    for k in range(L):
+        Z[k] = X[k] + Y[k] + carry
+        if k + 1 < L:
+            carry = digit_add_carry_poly(X[k], Y[k], carry, p)
+    return Z
+
+def mul_digit_vecs(X, Y, p):
+    """Truncated base-p multiplication modulo p^L over GF(p)."""
+    L = len(X)
+    R = X[0].parent()
+    acc = [R(0)] * L
+    for i in range(L):
+        if X[i] == 0:
+            continue
+        partial = [R(0)] * L
+        carry = R(0)
+        for j in range(L - i):
+            prod = X[i] * Y[j] + carry
+            partial[i + j] = prod
+            if i + j + 1 < L:
+                q_poly = R(0)
+                for vx in range(p):
+                    for vy in range(p):
+                        q_val = (vx * vy) // p
+                        if q_val != 0:
+                            lx = R(1)
+                            ly = R(1)
+                            for r in range(p):
+                                if r != vx:
+                                    lx *= (X[i] - r) * pow(vx - r, -1, p)
+                                if r != vy:
+                                    ly *= (Y[j] - r) * pow(vy - r, -1, p)
+                            q_poly += q_val * lx * ly
+                carry = q_poly
+        acc = add_digit_vecs(acc, partial, p)
+    return acc
+
+def build_coupled_system(n, L, p=5, T=2):
+    """Constructs the Proposition 5.2 polynomial system in 2n(L-2) unknowns."""
+    active_layers = L - 2
     num_vars = 2 * n * active_layers
     var_names = (
-        [f'alpha_{i}_{lam}' for i in range(1, n+1) for lam in range(2, 2 + active_layers)] +
-        [f'beta_{i}_{lam}' for i in range(1, n+1) for lam in range(2, 2 + active_layers)]
+        [f'alpha_{i}_{lam}' for i in range(1, n + 1) for lam in range(2, L)] +
+        [f'beta_{i}_{lam}' for i in range(1, n + 1) for lam in range(2, L)]
     )
-    
     R = PolynomialRing(GF(p), num_vars, var_names, order='degrevlex')
-    vars_list = R.gens()
-    
-    # 2. Construct the overdetermined coupled polynomial system equations over F_p
+    gens = R.gens()
+
+    # Initialize digit vectors with p^2-valuation padding (indices 0, 1 are zero)
+    w = [[R(0), R(0)] + [gens[i * active_layers + k] for k in range(active_layers)] for i in range(n)]
+    c = [[R(0), R(0)] + [gens[n * active_layers + i * active_layers + k] for k in range(active_layers)] for i in range(n)]
+
+    M = Matrix(GF(p), [[2, 3], [3, 1]]) if n == 2 else Matrix(GF(p), [,
+ ,
+ ,
+        [1, 1, 3, 1]
+    ])
+
+    m_depth = 3 if L == 4 else 4
+    a_hat = [R(0)] * n
     equations = []
-    
-    # Quadratic variety-clearing and carry-propagation relations across active layers
-    for k in range(active_layers):
+
+    # Field equations alpha^p - alpha = 0, beta^p - beta = 0
+    for v in gens:
+        equations.append(v**p - v)
+
+    one_vec = [R(1)] + [R(0)] * (L - 1)
+    two_vec = [R(2)] + [R(0)] * (L - 1)
+
+    for step in range(T):
+        sq = [mul_digit_vecs(w[i], w[i], p) for i in range(n)]
+        u_tilde = []
         for i in range(n):
-            idx_a = i * active_layers + k
-            idx_b = ((i + 1) % n) * active_layers + k
-            idx_c = n * active_layers + i * active_layers + k
-            eq_quad = vars_list[idx_a]**2 + vars_list[idx_b]**2 + vars_list[idx_c] - 1
-            equations.append(eq_quad)
-            
-    # V-SPN layer inversion mappings (degree p-2 = 3 for p=5) coupled via MDS/AMDS feedback
-    for i in range(n):
-        idx_0 = i * active_layers
-        idx_next = ((i + 1) % n) * active_layers
-        idx_c = n * active_layers + i * active_layers
-        eq_vspn = vars_list[idx_0]**(p - 2) - vars_list[idx_next] + vars_list[idx_c] + 2
-        equations.append(eq_vspn)
-        
-    print(f"Generated Coupled System: {len(equations)} MQ equations over {num_vars} active variables.")
-    
-    # 3. Invoke Faugère's F4 solver using the multi-threaded m4ri library backend
+            fb_vec = [R(0), R(0), a_hat[i]] + [R(0)] * (L - 3)
+            if i == 0:
+                acc = sq[0]
+                for j in range(1, n):
+                    acc = add_digit_vecs(acc, [-x for x in sq[j]], p)
+            else:
+                acc = mul_digit_vecs(two_vec, mul_digit_vecs(w[0], w[i], p), p)
+            acc = add_digit_vecs(acc, c[i], p)
+            acc = add_digit_vecs(acc, fb_vec, p)
+            u_tilde.append(acc)
+
+        # Denominator D_k = 1 + sum u_tilde_j^2 (D_k == 1 mod p^4)
+        D = list(one_vec)
+        for j in range(n):
+            D = add_digit_vecs(D, mul_digit_vecs(u_tilde[j], u_tilde[j], p), p)
+
+        # Finite Neumann series inverse D_k^{-1} = 1 - (D_k - 1) + ... mod p^L
+        delta_D = [D[k] - one_vec[k] for k in range(L)]
+        D_inv = list(one_vec)
+        term = list(one_vec)
+        for lam in range(1, (L - 1) // 4 + 1):
+            term = mul_digit_vecs(term, delta_D, p)
+            sign = -1 if (lam % 2 == 1) else 1
+            D_inv = add_digit_vecs(D_inv, [sign * x for x in term], p)
+
+        x_next = [mul_digit_vecs(two_vec, mul_digit_vecs(u_tilde[j], D_inv, p), p) for j in range(n)]
+        a_digits = [x_next[j][m_depth] for j in range(n)]
+        s_digits = [a_digits[j]**(p - 2) for j in range(n)]
+        a_hat = [sum(s_digits[r] * M[r, col] for r in range(n)) for col in range(n)]
+
+        # Output keystream observation constraints on diffused digits
+        for col in range(n):
+            equations.append(a_hat[col] - GF(p)((step + col + 1) % p))
+        w = x_next
+
+    return R, equations
+
+def run_variety_attack(n, L, p=5):
+    print(f"Target: n={n}, L={L}, p={p} | Active unknowns: {2*n*(L-2)}")
+    R, equations = build_coupled_system(n, L, p=p, T=2)
+    print(f"Constructed {len(equations)} equations over GF({p}).")
+
+    old_stdout = sys.stdout
+    buf = io.StringIO()
+    sys.stdout = buf
+    set_verbose(1)
     start_time = time.time()
     try:
         I = ideal(equations)
-        print("Executing elimination phase...")
         gb = I.groebner_basis(algorithm='f4')
-        end_time = time.time()
-        
-        d_reg = max((poly.degree() for poly in gb), default=0)
-        print(f"Attack Success Status: Computed in {end_time - start_time:.2f} seconds.")
-        print(f"Maximum Degree of Regularity Reached (d_reg): {d_reg}\n")
-    except Exception as e:
-        end_time = time.time()
-        print(f"Solver Terminated/Memory Exhausted after {end_time - start_time:.2f}s ({e}).")
-        print("Target Status: Immune to Algebraic Decomposition.\n")
+        elapsed = time.time() - start_time
+        set_verbose(0)
+        sys.stdout = old_stdout
+        trace = buf.getvalue()
+        degs = [int(m) for m in re.findall(r'degree\s+(\d+)', trace)]
+        d_reg = max(degs) if degs else max((g.degree() for g in gb), default=0)
+        print(f"F4 completed in {elapsed:.2f} s | Solving degree d_reg = {d_reg}\n")
+    except Exception as exc:
+        elapsed = time.time() - start_time
+        set_verbose(0)
+        sys.stdout = old_stdout
+        print(f"F4 terminated after {elapsed:.2f} s ({exc}).\n")
 
 if __name__ == "__main__":
-    # Replicate paper benchmarks (Table 1: Precision L in {4, 5, 6}, p=5)
     run_variety_attack(n=2, L=4)
     run_variety_attack(n=2, L=5)
     run_variety_attack(n=2, L=6)
     run_variety_attack(n=4, L=4)
     # run_variety_attack(n=4, L=5)
-    # run_variety_attack(n=4, L=6) -> Triggers 512 GB RAM exhaustion
+    # run_variety_attack(n=4, L=6)  # Exceeds 512 GB RAM
