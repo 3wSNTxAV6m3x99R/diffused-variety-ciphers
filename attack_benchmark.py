@@ -77,14 +77,26 @@ def build_coupled_system(n, L, p=5, T=2):
     gens = R.gens()
 
     # Initialize digit vectors with p^2-valuation padding (indices 0, 1 are zero)
-    w = [[R(0), R(0)] + [gens[i * active_layers + k] for k in range(active_layers)] for i in range(n)]
-    c = [[R(0), R(0)] + [gens[n * active_layers + i * active_layers + k] for k in range(active_layers)] for i in range(n)]
+    w = []
+    c = []
+    for i in range(n):
+        w_row = [R(0), R(0)]
+        c_row = [R(0), R(0)]
+        for k in range(active_layers):
+            w_row.append(gens[i * active_layers + k])
+            c_row.append(gens[n * active_layers + i * active_layers + k])
+        w.append(w_row)
+        c.append(c_row)
 
-    M = Matrix(GF(p), [[2, 3], [3, 1]]) if n == 2 else Matrix(GF(p), [,
- ,
- ,
-        [1, 1, 3, 1]
-    ])
+    if n == 2:
+        M = Matrix(GF(p), 2, 2, [2, 3, 3, 1])
+    else:
+        M = Matrix(GF(p), 4, 4, [
+            1, 1, 1, 3,
+            3, 1, 1, 1,
+            1, 3, 1, 1,
+            1, 1, 3, 1
+        ])
 
     m_depth = 3 if L == 4 else 4
     a_hat = [R(0)] * n
