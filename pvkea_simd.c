@@ -173,8 +173,11 @@ static inline uint8_t extract_digit_m4_p64(const uint64_t x[3]) {
         }
         p[i + 3] = (uint64_t)c;
     }
-    uint64_t q = (p[2] >> 30) | (p[3] << 34);
-    return (uint8_t)branchless_modulo5(q);
+    uint64_t q0 = (p[2] >> 30) | (p[3] << 34);
+    uint64_t q1 = (p[3] >> 30) | (p[4] << 34);
+    uint64_t q2 = (p[4] >> 30);
+    uint64_t q_mod5 = branchless_modulo5(q0) + branchless_modulo5(q1) + branchless_modulo5(q2);
+    return (uint8_t)branchless_modulo5(q_mod5);
 }
 /* Algorithm 2 (P-VKEA, n=4): Full L=64 Constant-Time Step with AVX-512 Multiplexing */
 void execute_pvkea_step_avx512(
@@ -339,4 +342,3 @@ int main(void) {
     verify_section_4_6_test_vectors();
     return 0;
 }
-
