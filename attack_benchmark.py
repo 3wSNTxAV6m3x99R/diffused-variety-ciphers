@@ -1,9 +1,11 @@
 # SageMath 10.4 - F4 Gröbner Basis State-Recovery Benchmark
 # Implements the base-p digit polynomial system of Proposition 5.2 (Table 1)
+
 import time
 import sys
 import io
 import re
+
 
 def digit_add_carry_poly(a, b, c_in, p):
     """Exact base-p carry polynomial over GF(p) via Lagrange interpolation."""
@@ -22,6 +24,7 @@ def digit_add_carry_poly(a, b, c_in, p):
                     carry += term
     return carry
 
+
 def add_digit_vecs(X, Y, p):
     """Component-wise addition of length-L base-p digit vectors over GF(p)."""
     L = len(X)
@@ -33,6 +36,7 @@ def add_digit_vecs(X, Y, p):
         if k + 1 < L:
             carry = digit_add_carry_poly(X[k], Y[k], carry, p)
     return Z
+
 
 def mul_digit_vecs(X, Y, p):
     """Truncated base-p multiplication modulo p^L over GF(p)."""
@@ -64,6 +68,7 @@ def mul_digit_vecs(X, Y, p):
                 carry = q_poly
         acc = add_digit_vecs(acc, partial, p)
     return acc
+
 
 def build_coupled_system(n, L, p=5, T=2):
     """Constructs the Proposition 5.2 polynomial system in 2n(L-2) unknowns."""
@@ -98,11 +103,11 @@ def build_coupled_system(n, L, p=5, T=2):
             1, 1, 3, 1
         ])
 
-    m_depth = 3 if L == 4 else 4
+    m_depth = 4
     a_hat = [R(0)] * n
     equations = []
 
-    # Field equations alpha^p - alpha = 0, beta^p - beta = 0
+    # Domain equations alpha^p - alpha = 0, beta^p - beta = 0
     for v in gens:
         equations.append(v**p - v)
 
@@ -139,6 +144,7 @@ def build_coupled_system(n, L, p=5, T=2):
             D_inv = add_digit_vecs(D_inv, [sign * x for x in term], p)
 
         x_next = [mul_digit_vecs(two_vec, mul_digit_vecs(u_tilde[j], D_inv, p), p) for j in range(n)]
+
         a_digits = [x_next[j][m_depth] for j in range(n)]
         s_digits = [a_digits[j]**(p - 2) for j in range(n)]
         a_hat = [sum(s_digits[r] * M[r, col] for r in range(n)) for col in range(n)]
@@ -146,12 +152,14 @@ def build_coupled_system(n, L, p=5, T=2):
         # Output keystream observation constraints on diffused digits
         for col in range(n):
             equations.append(a_hat[col] - GF(p)((step + col + 1) % p))
+
         w = x_next
 
     return R, equations
 
+
 def run_variety_attack(n, L, p=5):
-    print(f"Target: n={n}, L={L}, p={p} | Active unknowns: {2*n*(L-2)}")
+    print(f"Target: n={n}, L={L}, p={p}, m=4 | Active unknowns: {2*n*(L-2)}")
     R, equations = build_coupled_system(n, L, p=p, T=2)
     print(f"Constructed {len(equations)} equations over GF({p}).")
 
@@ -176,10 +184,9 @@ def run_variety_attack(n, L, p=5):
         sys.stdout = old_stdout
         print(f"F4 terminated after {elapsed:.2f} s ({exc}).\n")
 
+
 if __name__ == "__main__":
-    run_variety_attack(n=2, L=4)
     run_variety_attack(n=2, L=5)
     run_variety_attack(n=2, L=6)
-    run_variety_attack(n=4, L=4)
     # run_variety_attack(n=4, L=5)
     # run_variety_attack(n=4, L=6)  # Exceeds 512 GB RAM
